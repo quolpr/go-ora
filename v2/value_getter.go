@@ -136,6 +136,8 @@ func getBytes(col interface{}) ([]byte, error) {
 		return []byte(val), nil
 	case Blob:
 		return val.Data, nil
+	case LongRawData:
+		return val.Data, nil
 	default:
 		return nil, errors.New("conversion of unsupported type to []byte")
 	}

@@ -353,16 +353,20 @@ func NewStmt(text string, conn *Connection) *Stmt {
 }
 
 func (stmt *Stmt) writePars() error {
+	return stmt.writeBindValues(false, stmt.parse || stmt.reSendParDef)
+}
+
+func (stmt *defaultStmt) writeBindValues(longOnly, sendOutput bool) error {
 	session := stmt.connection.session
 	buffer := bytes.Buffer{}
 	for _, par := range stmt.Pars {
 		if par.Flag == 0x80 {
 			continue
 		}
-		if !stmt.parse && !stmt.reSendParDef && par.Direction == Output {
+		if !sendOutput && par.Direction == Output {
 			continue
 		}
-		if !par.isLongType() {
+		if !par.isLongType() && !longOnly {
 			if par.DataType == REFCURSOR {
 				session.WriteBytes(&buffer, 1, 0)
 			} else if (par.Direction == Input || par.Direction == InOut) && par.isLobType() {
@@ -392,7 +396,7 @@ func (stmt *Stmt) writePars() error {
 		}
 	}
 	for _, par := range stmt.Pars {
-		if par.isLongType() {
+		if par.isLongType() && par.Flag != 0x80 && (!longOnly || par.getDataFromServer) {
 			session.WriteClr(&buffer, par.BValue)
 		}
 	}
@@ -729,6 +733,11 @@ func (stmt *defaultStmt) read(resultSet *ResultSet) (err error) {
 	}()
 	for loop {
 		msg, err := session.GetByte()
+		if errors.Is(err, network.ErrConnReset) {
+			// Keep the statement context after a server break. The next
+			// message can request LONG bind data instead of reporting an error.
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -916,6 +925,32 @@ func (stmt *defaultStmt) read(resultSet *ResultSet) (err error) {
 				if err != nil {
 					return err
 				}
+			}
+		case 12:
+			// TTISLG requests deferred LONG bind data, for example when
+			// executing the matched branch of a MERGE.
+			header := ResultSet{cols: &stmt.Pars}
+			if err = header.loadHeader(session, true); err != nil {
+				return err
+			}
+			session.ResetBuffer()
+			for row := header.iteration; row < header.iteration+header.rowCount; row++ {
+				for i := range stmt.Pars {
+					if values, ok := stmt.Pars[i].iPrimValue.([][]byte); ok {
+						if row >= len(values) {
+							return fmt.Errorf("LONG bind iteration %d exceeds array length %d", row, len(values))
+						}
+						stmt.Pars[i].BValue = values[row]
+					}
+				}
+				// Replay the current row's LONG data, then the remaining full
+				// array rows discarded by the server's break/reset handshake.
+				if err = stmt.writeBindValues(row == header.iteration, false); err != nil {
+					return err
+				}
+			}
+			if err = session.Write(); err != nil {
+				return err
 			}
 		case 16:
 			size, err := session.GetByte()

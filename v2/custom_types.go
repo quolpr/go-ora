@@ -10,6 +10,17 @@ type ValueEncoder interface {
 	EncodeValue(param *ParameterInfo, connection *Connection) error
 }
 
+// LongRawData binds binary data as LONG RAW regardless of its length.
+// A nil or empty Data slice represents SQL NULL.
+type LongRawData struct {
+	Data []byte
+}
+
+func (val LongRawData) SetDataType(_ *Connection, par *ParameterInfo) error {
+	par.DataType = LongRaw
+	return nil
+}
+
 type (
 	PLBool   bool
 	NVarChar string

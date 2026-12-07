@@ -379,7 +379,7 @@ func (par *ParameterInfo) encodeWithType(connection *Connection) error {
 		if err != nil {
 			return err
 		}
-	case RAW:
+	case RAW, LongRaw:
 		var tempByte []byte
 		tempByte, err = getBytes(val)
 		if err != nil {

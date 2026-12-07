@@ -16,6 +16,7 @@ type Row []driver.Value
 type ResultSet struct {
 	columnCount     int
 	rowCount        int
+	iteration       int
 	uACBufferLength int
 	maxRowSize      int
 	cols            *[]ParameterInfo
@@ -27,6 +28,10 @@ type ResultSet struct {
 }
 
 func (resultSet *ResultSet) load(session *network.Session) error {
+	return resultSet.loadHeader(session, false)
+}
+
+func (resultSet *ResultSet) loadHeader(session *network.Session, bindHeader bool) error {
 	var err error
 	_, err = session.GetByte()
 	if err != nil {
@@ -41,12 +46,17 @@ func (resultSet *ResultSet) load(session *network.Session) error {
 	if err != nil {
 		return err
 	}
-	columnCount += num * 0x100
+	resultSet.iteration = num
+	// LONG bind requests use this field as the starting batch iteration.
+	// Query row headers use it for the high bits of the column count.
+	if !bindHeader {
+		columnCount += num * 0x100
+	}
 	if resultSet.columnCount == 0 {
 		resultSet.columnCount = columnCount
 	}
 
-	if len(resultSet.currentRow) != resultSet.columnCount {
+	if !bindHeader && len(resultSet.currentRow) != resultSet.columnCount {
 		resultSet.currentRow = make(Row, resultSet.columnCount)
 	}
 	resultSet.rowCount, err = session.GetInt(4, true, true)
